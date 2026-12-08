@@ -188,31 +188,46 @@ $('input').addEventListener('keydown', (e) => {
 });
 
 // ---------- ② API 連線設定 ----------
-function renderSettings() {
-  const tabs = $('groupTabs');
-  tabs.textContent = '';
+// 跟酒館一樣：先選 API 類型（聊天補全／文字補全／NovelAI／AI Horde／KoboldAI Classic），
+// 聊天補全和文字補全再選來源。同一時間只會用目前選的這一個連線。
+function apiTypeOptions() {
+  const out = [];
   for (const g of PROVIDER_GROUPS) {
-    const b = el('button', g.id === settings.group ? 'on' : '', g.label);
-    b.onclick = () => {
-      settings.group = g.id;
-      if (PROVIDERS[settings.source].group !== g.id) settings.source = g.providers[0].id;
-      saveSettings();
-      renderSettings();
-    };
-    tabs.appendChild(b);
+    if (g.id === 'other') for (const p of g.providers) out.push({ id: p.id, label: p.name });
+    else out.push({ id: g.id, label: g.label });
   }
-  const g = PROVIDER_GROUPS.find((x) => x.id === settings.group);
+  return out;
+}
+function currentApiType() {
+  const p = PROVIDERS[settings.source];
+  return p.group === 'other' ? p.id : p.group;
+}
+function renderSettings() {
+  const typeSel = $('apiType');
+  typeSel.textContent = '';
+  for (const t of apiTypeOptions()) { const o = el('option', '', t.label); o.value = t.id; typeSel.appendChild(o); }
+  const type = currentApiType();
+  typeSel.value = type;
+  const g = PROVIDER_GROUPS.find((x) => x.id === type);
+  $('sourceField').hidden = !g;
   const sel = $('source');
   sel.textContent = '';
-  for (const p of g.providers) {
-    const o = el('option', '', p.name);
-    o.value = p.id;
-    sel.appendChild(o);
+  if (g) {
+    for (const p of g.providers) { const o = el('option', '', p.name); o.value = p.id; sel.appendChild(o); }
+    sel.value = settings.source;
   }
-  sel.value = settings.source;
   fillSourceFields();
   $('maxTokens').value = settings.maxTokens;
 }
+$('apiType').onchange = (e) => {
+  const id = e.target.value;
+  const g = PROVIDER_GROUPS.find((x) => x.id === id);
+  if (g) settings.source = settings.lastSource && settings.lastSource[id] ? settings.lastSource[id] : g.providers[0].id;
+  else settings.source = id;
+  saveSettings();
+  renderSettings();
+  renderHeader();
+};
 
 function fillSourceFields() {
   const p = PROVIDERS[settings.source];
@@ -282,7 +297,11 @@ $('modelSearch').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e
 $('closeSheet').onclick = () => { $('modelSheet').hidden = true; };
 $('modelSheet').addEventListener('click', (e) => { if (e.target.id === 'modelSheet') $('modelSheet').hidden = true; });
 
-$('source').onchange = (e) => { settings.source = e.target.value; saveSettings(); fillSourceFields(); renderHeader(); };
+$('source').onchange = (e) => {
+  settings.source = e.target.value;
+  settings.lastSource = Object.assign({}, settings.lastSource, { [PROVIDERS[settings.source].group]: settings.source });
+  saveSettings(); fillSourceFields(); renderHeader();
+};
 $('url').onchange = (e) => { per().url = e.target.value.trim(); saveSettings(); };
 $('key').onchange = (e) => { secrets.set(settings.source, e.target.value.trim()); };
 $('maxTokens').onchange = (e) => { settings.maxTokens = Math.max(1, Math.min(4096, parseInt(e.target.value, 10) || 30)); e.target.value = settings.maxTokens; saveSettings(); };

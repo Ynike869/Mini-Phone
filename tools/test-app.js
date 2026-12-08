@@ -163,11 +163,14 @@ process.on('unhandledRejection', (e) => { console.error(e.message); process.exit
 
   // 6. 文字補全頁籤
   await page.goto(`${M}/app/index.html#settings`);
-  await page.click('#groupTabs button:nth-child(2)');
-  check(await page.inputValue('#source') === 'koboldcpp', '切到文字補全頁');
+  await page.selectOption('#apiType', 'text');
+  check(await page.inputValue('#source') === 'koboldcpp', '切到文字補全');
   await page.screenshot({ path: `${OUT}/6-settings-text.png` });
-  await page.click('#groupTabs button:nth-child(3)');
-  check(await page.inputValue('#source') === 'novelai', '切到其他頁');
+  await page.selectOption('#apiType', 'novelai');
+  check(await page.isHidden('#sourceField'), '選 NovelAI 時不顯示來源');
+  await page.screenshot({ path: `${OUT}/7-settings-novelai.png` });
+  await page.selectOption('#apiType', 'chat');
+  check(await page.inputValue('#source') === 'custom', '切回聊天補全時記得原本的來源');
 
   check(errors.length === 0, '頁面沒有 JS 錯誤', errors.join(' | '));
   await browser.close();
