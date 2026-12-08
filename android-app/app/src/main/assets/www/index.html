@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>小手機</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ① 聊天窗口 -->
+<section id="chat" class="screen">
+  <header class="hd">
+    <div class="av" id="chatAvatar"></div>
+    <div class="hd-text">
+      <div class="nm" id="chatName"></div>
+      <div class="st" id="chatStatus"><i></i><span></span></div>
+    </div>
+    <div class="ic">
+      <button class="icon" data-go="card" aria-label="角色卡">👤</button>
+      <button class="icon" data-go="settings" aria-label="API 連線設定">⚙</button>
+    </div>
+  </header>
+  <main class="chat" id="chatList"></main>
+  <footer class="in">
+    <textarea id="input" rows="1" placeholder="輸入訊息…"></textarea>
+    <button class="go" id="send" aria-label="送出">➤</button>
+  </footer>
+</section>
+
+<!-- ② API 連線設定 -->
+<section id="settings" class="screen" hidden>
+  <header class="hd">
+    <button class="back" data-back aria-label="返回">‹</button>
+    <div class="nm">API 連線</div>
+  </header>
+  <main class="body">
+    <div class="seg" id="groupTabs"></div>
+    <div class="f">
+      <label for="source">來源</label>
+      <select id="source"></select>
+    </div>
+    <div class="f">
+      <label for="url">端點網址</label>
+      <input id="url" type="url" inputmode="url" autocomplete="off" spellcheck="false">
+      <div class="hint" id="urlHint"></div>
+    </div>
+    <div class="f" id="keyField">
+      <label for="key" id="keyLabel">API 金鑰（加密存在手機裡）</label>
+      <div class="with-btn">
+        <input id="key" type="password" autocomplete="off" spellcheck="false">
+        <button class="mini" id="toggleKey" type="button" aria-label="顯示金鑰">👁</button>
+      </div>
+    </div>
+    <div class="f">
+      <label for="model" id="modelLabel">模型</label>
+      <div class="with-btn">
+        <input id="model" list="modelList" autocomplete="off" spellcheck="false" placeholder="從清單選擇或自己輸入">
+        <button class="mini wide" id="fetchModels" type="button">取得清單</button>
+      </div>
+      <datalist id="modelList"></datalist>
+      <div class="hint" id="modelHint"></div>
+    </div>
+    <div class="f">
+      <label for="maxTokens">最大回覆長度（測試用，最短）</label>
+      <div class="with-btn">
+        <input id="maxTokens" type="number" min="1" max="4096" inputmode="numeric">
+        <span class="unit">tokens</span>
+        <button class="mini" type="button" data-step="-10">－</button>
+        <button class="mini" type="button" data-step="10">＋</button>
+      </div>
+    </div>
+    <button class="btn p" id="testBtn">測試連線</button>
+    <div class="result" id="testResult" hidden></div>
+  </main>
+</section>
+
+<!-- ③ 角色卡 -->
+<section id="card" class="screen" hidden>
+  <header class="hd">
+    <button class="back" data-back aria-label="返回">‹</button>
+    <div class="nm">角色卡</div>
+    <div class="ic">
+      <label class="pill" for="importFile">匯入</label>
+      <input id="importFile" type="file" accept="image/png,application/json,.json,.png" hidden>
+    </div>
+  </header>
+  <main class="body cardview">
+    <div class="av big" id="cardAvatar"></div>
+    <h3 id="cardName"></h3>
+    <div class="tag" id="cardTags"></div>
+    <div id="cardSections"></div>
+    <button class="btn s" disabled>編輯（下一步再做）</button>
+    <button class="btn s" id="restartChat">重新開始對話</button>
+    <button class="btn s" id="resetCard" hidden>換回默認角色「小悠」</button>
+  </main>
+</section>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="providers.js"></script>
+<script src="api.js"></script>
+<script src="card.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

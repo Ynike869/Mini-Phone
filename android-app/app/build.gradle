@@ -1,0 +1,41 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'app.miniphone'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'app.miniphone'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '0.1.0'
+    }
+
+    // 測試版簽章：固定金鑰讓之後的版本可以直接覆蓋安裝（不用先移除）
+    signingConfigs {
+        test {
+            storeFile file('test.keystore')
+            storePassword 'miniphone'
+            keyAlias 'miniphone'
+            keyPassword 'miniphone'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.test
+        }
+        debug {
+            signingConfig signingConfigs.test
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
