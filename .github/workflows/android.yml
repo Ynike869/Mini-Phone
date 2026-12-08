@@ -1,0 +1,54 @@
+name: 打包 Android APK
+
+on:
+  push:
+    paths:
+      - 'android-app/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: 檢查網頁介面語法
+        run: for f in android-app/app/src/main/assets/www/*.js; do node --check "$f"; done
+
+      - name: 打包
+        working-directory: android-app
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: 整理檔名
+        id: apk
+        run: |
+          VERSION=$(grep -oP "versionName '\K[^']+" android-app/app/build.gradle)
+          cp android-app/app/build/outputs/apk/release/app-release.apk "MiniPhone-v${VERSION}.apk"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "file=MiniPhone-v${VERSION}.apk" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.file }}
+          path: ${{ steps.apk.outputs.file }}
+
+      - name: 發佈到 Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-v${{ steps.apk.outputs.version }}${{ github.ref_name != 'main' && '-test' || '' }}
+          name: 小手機 v${{ steps.apk.outputs.version }}${{ github.ref_name != 'main' && '（測試版）' || '' }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ github.ref_name != 'main' }}
+          files: ${{ steps.apk.outputs.file }}
+          body_path: android-app/CHANGELOG.md
