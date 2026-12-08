@@ -225,24 +225,66 @@ function fillSourceFields() {
   $('keyLabel').textContent = p.key === true ? 'API 金鑰（加密存在手機裡）' : 'API 金鑰（可留空）';
   $('key').value = secrets.get(settings.source);
   $('key').placeholder = p.keyHint || '';
-  $('model').value = cur.model;
+  showModel(cur.model);
   $('modelLabel').textContent = p.modelHint ? `模型（${p.modelHint}）` : '模型';
   $('fetchModels').hidden = !!p.noModelList;
-  setModelOptions(p.models || cur.models || []);
+  modelChoices = cur.models && cur.models.length ? cur.models : (p.models || []);
   $('modelHint').textContent = '';
   $('testResult').hidden = true;
 }
 
-function setModelOptions(list) {
-  const dl = $('modelList');
-  dl.textContent = '';
-  for (const m of list) { const o = document.createElement('option'); o.value = m; dl.appendChild(o); }
+// 模型選單：底部彈出、可滑動、可搜尋，也能直接輸入清單外的名稱
+let modelChoices = [];
+function setModelOptions(list) { modelChoices = list || []; }
+function showModel(name) {
+  const t = $('modelText');
+  t.textContent = name || '點這裡選擇或輸入模型';
+  t.className = name ? '' : 'empty';
 }
+function pickModel(name) {
+  per().model = name;
+  saveSettings();
+  showModel(name);
+  $('modelSheet').hidden = true;
+}
+function renderModelOptions() {
+  const q = $('modelSearch').value.trim();
+  const ql = q.toLowerCase();
+  const list = $('modelOptions');
+  list.textContent = '';
+  const shown = modelChoices.filter((m) => !ql || m.toLowerCase().includes(ql));
+  $('modelCount').textContent = modelChoices.length ? `共 ${modelChoices.length} 個` : '';
+  if (q && !modelChoices.includes(q)) {
+    const b = el('button', 'opt custom', `使用「${q}」`);
+    b.onclick = () => pickModel(q);
+    list.appendChild(b);
+  }
+  for (const m of shown) {
+    const b = el('button', 'opt' + (m === per().model ? ' on' : ''), m);
+    b.onclick = () => pickModel(m);
+    list.appendChild(b);
+  }
+  if (!shown.length && !q) {
+    list.appendChild(el('div', 'sheet-empty', PROVIDERS[settings.source].noModelList
+      ? '這個來源沒有模型清單，請在上面直接輸入模型名稱。'
+      : '還沒有清單。先關掉這裡按「取得清單」，或在上面直接輸入模型名稱。'));
+  }
+}
+$('modelBtn').onclick = () => {
+  $('modelSearch').value = '';
+  $('modelSheet').hidden = false;
+  renderModelOptions();
+  const on = document.querySelector('.opt.on');
+  if (on) on.scrollIntoView({ block: 'center' });
+};
+$('modelSearch').addEventListener('input', renderModelOptions);
+$('modelSearch').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.value.trim()) pickModel(e.target.value.trim()); });
+$('closeSheet').onclick = () => { $('modelSheet').hidden = true; };
+$('modelSheet').addEventListener('click', (e) => { if (e.target.id === 'modelSheet') $('modelSheet').hidden = true; });
 
 $('source').onchange = (e) => { settings.source = e.target.value; saveSettings(); fillSourceFields(); renderHeader(); };
 $('url').onchange = (e) => { per().url = e.target.value.trim(); saveSettings(); };
 $('key').onchange = (e) => { secrets.set(settings.source, e.target.value.trim()); };
-$('model').onchange = (e) => { per().model = e.target.value.trim(); saveSettings(); };
 $('maxTokens').onchange = (e) => { settings.maxTokens = Math.max(1, Math.min(4096, parseInt(e.target.value, 10) || 30)); e.target.value = settings.maxTokens; saveSettings(); };
 document.querySelectorAll('[data-step]').forEach((b) => {
   b.onclick = () => {
@@ -255,7 +297,6 @@ $('toggleKey').onclick = () => { const k = $('key'); k.type = k.type === 'passwo
 
 function commitFields() {
   per().url = $('url').value.trim();
-  per().model = $('model').value.trim();
   if (!$('keyField').hidden) secrets.set(settings.source, $('key').value.trim());
   saveSettings();
 }
@@ -271,7 +312,7 @@ $('fetchModels').onclick = async () => {
     saveSettings();
     setModelOptions(models);
     $('modelHint').textContent = models.length ? `取得 ${models.length} 個模型，點模型欄位就能選。` : '伺服器沒有回傳模型，請自己輸入模型名稱。';
-    if (models.length && !$('model').value) { $('model').value = models[0]; per().model = models[0]; saveSettings(); }
+    if (models.length && !per().model) pickModel(models[0]);
   } catch (e) {
     $('modelHint').textContent = '⚠ 抓不到模型清單：' + e.message;
   }

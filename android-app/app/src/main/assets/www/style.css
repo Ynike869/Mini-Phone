@@ -82,6 +82,25 @@ button { border: 0; background: none; cursor: pointer; }
 .result.bad { background: #fdecef; border: 1px solid #f6c9d2; color: #b3394d; }
 .result.wait { background: #f3eff8; border: 1px solid #e3dcec; color: #5a4f68; }
 
+/* 模型選單 */
+.picker { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; background: #fff; border: 1px solid #e3dcec; border-radius: 10px; padding: 9px 11px; text-align: left; height: 40px; }
+.picker span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.picker span.empty { color: #a59cb0; }
+.picker b { color: var(--accent); font-weight: 400; }
+.sheet-bg { position: fixed; inset: 0; background: #2b253366; z-index: 20; display: flex; align-items: flex-end; }
+.sheet-bg[hidden] { display: none; }
+.sheet { background: #fff; width: 100%; max-height: 78%; border-radius: 18px 18px 0 0; display: flex; flex-direction: column; padding: 12px 14px 16px; }
+.sheet-hd { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.sheet-hd b { font-size: 16px; }
+.sheet-hd span { font-size: 12px; color: var(--muted); }
+.sheet-hd .mini { margin-left: auto; color: var(--accent); font-weight: 700; }
+#modelSearch { width: 100%; background: #f3eff8; border: 0; border-radius: 10px; padding: 10px 12px; outline: none; margin-bottom: 8px; }
+.sheet-list { overflow-y: auto; -webkit-overflow-scrolling: touch; flex: 1; min-height: 120px; }
+.opt { display: block; width: 100%; text-align: left; padding: 11px 10px; border-bottom: 1px solid #f1edf6; font-size: 14px; word-break: break-all; }
+.opt.on { background: var(--accent-soft); color: var(--accent); font-weight: 700; border-radius: 8px; }
+.opt.custom { color: var(--accent); }
+.sheet-empty { color: var(--muted); font-size: 13px; padding: 14px 4px; line-height: 1.6; }
+
 /* 角色卡 */
 .cardview h3 { text-align: center; font-size: 19px; }
 .tag { text-align: center; margin: 6px 0 14px; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }

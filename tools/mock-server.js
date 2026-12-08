@@ -59,7 +59,7 @@ const server = http.createServer((req, res) => {
     }
     if (p === '/v1beta/models') return send(res, 200, { models: [{ name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] }, { name: 'models/embedding-001', supportedGenerationMethods: ['embedContent'] }] });
     if (p.endsWith('/v1/models') || p.endsWith('/models') || p.endsWith('/v1/model/list')) {
-      return send(res, 200, { data: [{ id: 'test-model-a' }, { id: 'test-model-b' }] });
+      return send(res, 200, { data: ['test-model-a', 'test-model-b', ...Array.from({ length: 28 }, (_, i) => `gemini-${i + 1}-flash`)].map((id) => ({ id })) });
     }
     // 文字補全
     if (p.endsWith('/v1/completions')) return send(res, 200, { model: body.model || 'local', choices: [{ text: ' 文字補全 OK\nUser: 這行應該被切掉', finish_reason: 'stop' }], usage: { completion_tokens: 4 } });

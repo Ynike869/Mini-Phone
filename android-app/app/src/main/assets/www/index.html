@@ -55,10 +55,9 @@
     <div class="f">
       <label for="model" id="modelLabel">模型</label>
       <div class="with-btn">
-        <input id="model" list="modelList" autocomplete="off" spellcheck="false" placeholder="從清單選擇或自己輸入">
+        <button class="picker" id="modelBtn" type="button"><span id="modelText"></span><b>▾</b></button>
         <button class="mini wide" id="fetchModels" type="button">取得清單</button>
       </div>
-      <datalist id="modelList"></datalist>
       <div class="hint" id="modelHint"></div>
     </div>
     <div class="f">
@@ -95,6 +94,15 @@
     <button class="btn s" id="resetCard" hidden>換回默認角色「小悠」</button>
   </main>
 </section>
+
+<!-- 模型選單 -->
+<div class="sheet-bg" id="modelSheet" hidden>
+  <div class="sheet">
+    <div class="sheet-hd"><b>選擇模型</b><span id="modelCount"></span><button class="mini" id="closeSheet" type="button">完成</button></div>
+    <input id="modelSearch" type="search" autocomplete="off" spellcheck="false" placeholder="搜尋，或直接輸入模型名稱">
+    <div class="sheet-list" id="modelOptions"></div>
+  </div>
+</div>
 
 <div class="toast" id="toast" hidden></div>
 

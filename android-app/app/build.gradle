@@ -10,8 +10,8 @@ android {
         applicationId 'app.miniphone'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '0.1.0'
+        versionCode 2
+        versionName '0.1.1'
     }
 
     // 測試版簽章：固定金鑰讓之後的版本可以直接覆蓋安裝（不用先移除）
