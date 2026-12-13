@@ -1,3 +1,4 @@
+[hidden] { display: none !important; }
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 :root {
   --accent: #8b6cc7;
@@ -55,6 +56,17 @@ button { border: 0; background: none; cursor: pointer; }
 .in textarea { flex: 1; background: #f3eff8; border: 0; border-radius: 20px; padding: 10px 14px; resize: none; max-height: 120px; outline: none; line-height: 1.4; }
 .go { width: 42px; height: 42px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 17px; flex: none; }
 .go:disabled { opacity: .45; }
+.go.stop { background: #e0566e; font-size: 14px; }
+.ctx { font-size: 11px; color: #9a90a5; text-align: center; padding: 4px 10px 0; flex: none; background: #fff; }
+.ai .txt { white-space: pre-wrap; }
+.ai .txt:empty { display: none; }
+.cursor { display: inline-block; width: 2px; height: 1em; background: var(--accent); vertical-align: -2px; margin-left: 1px; animation: blink 1s infinite; }
+details.think { margin: -2px 0 6px; font-size: 12.5px; color: #7a7085; }
+details.think summary { cursor: pointer; list-style: none; background: #f3eff8; border-radius: 8px; padding: 4px 9px; display: inline-block; }
+details.think summary::-webkit-details-marker { display: none; }
+details.think summary::after { content: ' ▸'; }
+details.think[open] summary::after { content: ' ▾'; }
+.think-body { margin-top: 6px; padding: 6px 0 6px 10px; border-left: 3px solid #e3dcec; white-space: pre-wrap; line-height: 1.55; max-height: 260px; overflow-y: auto; }
 
 /* 設定 */
 .body { flex: 1; overflow-y: auto; padding: 14px 16px 28px; background: var(--bg); }
@@ -100,6 +112,35 @@ button { border: 0; background: none; cursor: pointer; }
 .opt.on { background: var(--accent-soft); color: var(--accent); font-weight: 700; border-radius: 8px; }
 .opt.custom { color: var(--accent); }
 .sheet-empty { color: var(--muted); font-size: 13px; padding: 14px 4px; line-height: 1.6; }
+
+/* 預設頁 */
+.btnrow { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.sbtn { background: #fff; border: 1px solid #e3dcec; border-radius: 10px; padding: 7px 10px; font-size: 12.5px; color: var(--accent); cursor: pointer; }
+.sect { font-size: 12.5px; font-weight: 700; color: var(--accent); margin: 14px 0 6px; }
+.sect small { font-weight: 400; color: #9a90a5; margin-left: 6px; }
+.box { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 2px 12px; }
+.it { padding: 9px 0; border-bottom: 1px solid #f3eff8; }
+.it:last-child { border: 0; }
+.it .row1 { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
+.it .row1 .n { flex: 1; }
+.it .row1 input[type=number] { width: 84px; text-align: right; border: 1px solid #e3dcec; border-radius: 8px; padding: 4px 6px; font-weight: 700; font-size: 13px; outline: none; }
+.it .row1 select { border: 1px solid #e3dcec; border-radius: 8px; padding: 5px 6px; background: #fff; font-size: 13px; }
+.it input[type=range] { width: 100%; margin: 8px 0 0; accent-color: var(--accent); }
+.it.dim { opacity: .42; }
+.tg { width: 40px; height: 24px; border-radius: 12px; background: #d8d0e2; position: relative; flex: none; transition: background .15s; }
+.tg::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: left .15s; box-shadow: 0 1px 2px #0002; }
+.tg.on { background: var(--accent); }
+.tg.on::after { left: 19px; }
+.pm { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px solid #f3eff8; font-size: 13.5px; background: #fff; }
+.pm:last-child { border: 0; }
+.pm .h { color: #b9aec6; font-size: 18px; padding: 0 4px; touch-action: none; cursor: grab; user-select: none; }
+.pm .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pm .k { font-size: 10.5px; color: var(--accent); background: var(--accent-soft); border-radius: 6px; padding: 1px 6px; flex: none; }
+.pm .e { color: var(--accent); font-size: 15px; padding: 0 4px; }
+.pm.off .n { color: #b0a7ba; text-decoration: line-through; }
+.pm.dragging { opacity: .85; box-shadow: 0 4px 14px #8b6cc744; border-radius: 8px; position: relative; z-index: 2; }
+#promptContent { width: 100%; background: #f3eff8; border: 0; border-radius: 10px; padding: 10px 12px; outline: none; resize: vertical; line-height: 1.55; margin-bottom: 4px; }
+#promptRole { margin-bottom: 10px; }
 
 /* 角色卡 */
 .cardview h3 { text-align: center; font-size: 19px; }

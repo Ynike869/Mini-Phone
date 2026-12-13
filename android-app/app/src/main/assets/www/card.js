@@ -35,6 +35,7 @@ function normalizeCard(raw) {
     first_mes: String(d.first_mes || ''),
     mes_example: String(d.mes_example || ''),
     system_prompt: String(d.system_prompt || ''),
+    post_history_instructions: String(d.post_history_instructions || ''),
     creator_notes: String(d.creator_notes || ''),
     tags: Array.isArray(d.tags) ? d.tags.map(String) : [],
     spec: raw.spec || 'chara_card_v1',

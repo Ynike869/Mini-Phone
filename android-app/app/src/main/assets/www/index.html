@@ -18,10 +18,12 @@
     </div>
     <div class="ic">
       <button class="icon" data-go="card" aria-label="角色卡">👤</button>
+      <button class="icon" data-go="preset" aria-label="預設">🎛</button>
       <button class="icon" data-go="settings" aria-label="API 連線設定">⚙</button>
     </div>
   </header>
   <main class="chat" id="chatList"></main>
+  <div class="ctx" id="ctxInfo"></div>
   <footer class="in">
     <textarea id="input" rows="1" placeholder="輸入訊息…"></textarea>
     <button class="go" id="send" aria-label="送出">➤</button>
@@ -63,15 +65,6 @@
       </div>
       <div class="hint" id="modelHint"></div>
     </div>
-    <div class="f">
-      <label for="maxTokens">最大回覆長度（測試用，最短）</label>
-      <div class="with-btn">
-        <input id="maxTokens" type="number" min="1" max="4096" inputmode="numeric">
-        <span class="unit">tokens</span>
-        <button class="mini" type="button" data-step="-10">－</button>
-        <button class="mini" type="button" data-step="10">＋</button>
-      </div>
-    </div>
     <button class="btn p" id="testBtn">測試連線</button>
     <div class="result" id="testResult" hidden></div>
   </main>
@@ -107,11 +100,68 @@
   </div>
 </div>
 
+<!-- 預設 -->
+<section id="preset" class="screen" hidden>
+  <header class="hd">
+    <button class="back" data-back aria-label="返回">‹</button>
+    <div class="nm">預設</div>
+  </header>
+  <main class="body">
+    <div class="f"><select id="presetSelect" aria-label="選擇預設"></select></div>
+    <div class="btnrow">
+      <label class="sbtn" for="presetFile">匯入酒館預設</label>
+      <input id="presetFile" type="file" accept="application/json,.json" hidden>
+      <button class="sbtn" id="presetExport" type="button">匯出</button>
+      <button class="sbtn" id="presetSaveAs" type="button">另存新預設</button>
+      <button class="sbtn" id="presetReset" type="button">還原</button>
+    </div>
+    <div class="seg" id="presetTabs">
+      <button data-tab="params" class="on">參數</button>
+      <button data-tab="prompts">提示詞條目</button>
+    </div>
+    <div id="tabParams"></div>
+    <div id="tabPrompts" hidden>
+      <div class="sect">按住 ≡ 拖曳排序，點 ✎ 編輯</div>
+      <div class="box" id="promptList"></div>
+      <button class="sbtn" id="addPrompt" type="button" style="margin-top:8px">＋ 新增提示詞</button>
+      <div class="hint">「自動帶入」的條目內容來自角色卡。提示詞條目只用在聊天補全；文字補全會照同樣順序把內容接成一段文字。</div>
+    </div>
+  </main>
+</section>
+
+<!-- 編輯提示詞 -->
+<div class="sheet-bg" id="promptSheet" hidden>
+  <div class="sheet">
+    <div class="sheet-hd"><b id="promptSheetTitle">編輯</b><button class="mini" id="promptDone" type="button">完成</button></div>
+    <div class="f"><label for="promptName">名稱</label><input id="promptName" autocomplete="off"></div>
+    <div class="seg" id="promptRole">
+      <button data-role="system">系統</button><button data-role="user">使用者</button><button data-role="assistant">AI</button>
+    </div>
+    <textarea id="promptContent" rows="8" placeholder="提示詞內容，可以用 {{char}}、{{user}}"></textarea>
+    <button class="btn s" id="promptDelete" type="button">刪除這個條目</button>
+  </div>
+</div>
+
+<!-- 另存新預設 -->
+<div class="sheet-bg" id="nameSheet" hidden>
+  <div class="sheet">
+    <div class="sheet-hd"><b>另存新預設</b><button class="mini" id="nameCancel" type="button">取消</button></div>
+    <div class="f"><label for="newPresetName">預設名稱</label><input id="newPresetName" autocomplete="off"></div>
+    <button class="btn p" id="nameOk" type="button">儲存</button>
+  </div>
+</div>
+
 <div class="toast" id="toast" hidden></div>
 
 <script src="providers.js"></script>
+<script src="preset.js"></script>
+<script src="prompt.js"></script>
 <script src="api.js"></script>
 <script src="card.js"></script>
 <script src="app.js"></script>
+<script src="settings.js"></script>
+<script src="cardpage.js"></script>
+<script src="presetpage.js"></script>
+<script>show(location.hash.slice(1) || 'chat');</script>
 </body>
 </html>

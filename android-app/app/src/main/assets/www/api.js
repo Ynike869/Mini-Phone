@@ -1,5 +1,5 @@
 // 連線核心：HTTP、各來源的請求格式、模型清單、錯誤訊息。
-/* global PROVIDERS */
+/* global PROVIDERS, USER_NAME, buildPrompt, messagesToText, splitSystem, splitThinkTags, estimateTokens, defaultPreset */
 /* eslint-disable no-unused-vars */
 
 // ---------- HTTP：App 裡走原生（不受跨網域限制），瀏覽器測試時走 fetch ----------
@@ -89,76 +89,139 @@ const trimV1 = (u) => trimSlash(u).replace(/\/v1$/, '');
 const jsonHeaders = (extra = {}) => ({ 'Content-Type': 'application/json', ...extra });
 const bearer = (key) => (key ? { Authorization: 'Bearer ' + key } : {});
 
-// ---------- 提示詞 ----------
-const USER_NAME = 'User';
+// ---------- 串流 HTTP ----------
+const _chunks = {};
+window.__nativeChunk = (id, text) => { const f = _chunks[id]; if (f) f(text); };
 
-function applyMacros(text, card) {
-  return String(text || '')
-    .replace(/\{\{char\}\}|<BOT>/gi, card.name)
-    .replace(/\{\{user\}\}|<USER>/gi, USER_NAME);
+/** 建立一個可以中途停止的控制器 */
+function makeStopper() {
+  const s = { stopped: false, hooks: [] };
+  s.stop = () => { s.stopped = true; for (const h of s.hooks) { try { h(); } catch { /* ignore */ } } };
+  s.onStop = (h) => { s.hooks.push(h); if (s.stopped) h(); };
+  return s;
 }
 
-function buildSystemPrompt(card) {
-  const parts = [];
-  parts.push(card.system_prompt ? applyMacros(card.system_prompt, card) : `你正在扮演 ${card.name}，和 ${USER_NAME} 聊天。`);
-  if (card.description) parts.push(applyMacros(card.description, card));
-  if (card.personality) parts.push(`${card.name} 的個性：` + applyMacros(card.personality, card));
-  if (card.scenario) parts.push('情境：' + applyMacros(card.scenario, card));
-  if (card.mes_example) parts.push('對話範例：\n' + applyMacros(card.mes_example, card).replace(/<START>\s*/gi, ''));
-  parts.push('請用一兩句話簡短回覆。');
-  return parts.join('\n\n');
-}
-
-/** 合併相鄰同角色、確保第一則是 user（Claude、Gemini 需要） */
-function alternate(history) {
-  const out = [];
-  for (const m of history) {
-    const role = m.role === 'user' ? 'user' : 'assistant';
-    if (out.length && out[out.length - 1].role === role) out[out.length - 1].content += '\n\n' + m.content;
-    else out.push({ role, content: m.content });
+/** onText(chunk) 會被一直呼叫；回傳 {status, text}（錯誤時 text 是錯誤內容） */
+async function httpStream({ method = 'POST', url, headers = {}, body = null, timeoutMs = 300000 }, onText, stopper) {
+  if (hasNative()) {
+    const id = 's' + (++_reqSeq);
+    _chunks[id] = onText;
+    if (stopper) stopper.onStop(() => window.NativeBridge.cancel(id));
+    const res = await new Promise((resolve) => {
+      _pending[id] = resolve;
+      window.NativeBridge.requestStream(id, JSON.stringify({ method, url, headers, body, timeoutMs }));
+    });
+    delete _chunks[id];
+    if (res.error === 'cancelled') return { status: res.status || 200, text: '', cancelled: true };
+    if (res.error) throw new ApiError(0, res.error);
+    return { status: res.status, text: res.text };
   }
-  if (!out.length || out[0].role !== 'user') out.unshift({ role: 'user', content: '（開始對話）' });
+  const ctrl = new AbortController();
+  if (stopper) stopper.onStop(() => ctrl.abort());
+  let r;
+  try {
+    r = await fetch(url, { method, headers, body, signal: ctrl.signal });
+  } catch (e) {
+    if (stopper && stopper.stopped) return { status: 0, text: '', cancelled: true };
+    throw new ApiError(0, String(e.message || e));
+  }
+  if (r.status >= 400) return { status: r.status, text: await r.text() };
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      onText(dec.decode(value, { stream: true }));
+    }
+  } catch (e) {
+    if (stopper && stopper.stopped) return { status: r.status, text: '', cancelled: true };
+    throw new ApiError(0, String(e.message || e));
+  }
+  return { status: r.status, text: '' };
+}
+
+/** 把一段段文字切成完整的行，SSE 取 data: 後面的 JSON，NDJSON 直接整行 */
+function lineParser(format, onJson) {
+  let buf = '';
+  return (chunk) => {
+    buf += chunk;
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      let line = buf.slice(0, i).replace(/\r$/, '');
+      buf = buf.slice(i + 1);
+      if (format === 'sse') {
+        if (!line.startsWith('data:')) continue;
+        line = line.slice(5).trim();
+        if (!line || line === '[DONE]') continue;
+      } else if (!line.trim()) continue;
+      try { onJson(JSON.parse(line)); } catch { /* 不完整或不是 JSON 的行略過 */ }
+    }
+  };
+}
+
+// ---------- 各來源支援哪些參數 ----------
+const SAMPLER_KEYS = ['temperature', 'top_p', 'top_k', 'min_p', 'frequency_penalty', 'presence_penalty', 'repetition_penalty'];
+const SAMPLER_NEUTRAL = { temperature: 1, top_p: 1, top_k: 0, min_p: 0, frequency_penalty: 0, presence_penalty: 0, repetition_penalty: 1 };
+
+function supportedSamplers(source) {
+  const p = PROVIDERS[source];
+  switch (p.kind) {
+    case 'openai': return p.id === 'openrouter' ? SAMPLER_KEYS : ['temperature', 'top_p', 'frequency_penalty', 'presence_penalty'];
+    case 'azure': return ['temperature', 'top_p', 'frequency_penalty', 'presence_penalty'];
+    case 'claude': case 'gemini': case 'vertex': return ['temperature', 'top_p', 'top_k'];
+    case 'tc': case 'llamacpp': case 'ollama': return SAMPLER_KEYS;
+    default: return ['temperature', 'top_p', 'top_k', 'min_p', 'repetition_penalty'];
+  }
+}
+function supportsReasoning(source) {
+  return ['openai', 'azure', 'claude', 'gemini', 'vertex'].includes(PROVIDERS[source].kind);
+}
+function supportsStream(source) {
+  return ['openai', 'azure', 'claude', 'gemini', 'vertex', 'tc', 'llamacpp', 'ollama'].includes(PROVIDERS[source].kind);
+}
+
+/** 聊天補全只送「改過」的參數（避免有些模型不接受），文字補全全部照送 */
+function samplerValues(preset, source, onlyChanged) {
+  const out = {};
+  for (const k of supportedSamplers(source)) {
+    const v = Number(preset[k]);
+    if (!isFinite(v)) continue;
+    if (onlyChanged && v === SAMPLER_NEUTRAL[k]) continue;
+    out[k] = v;
+  }
   return out;
 }
 
-function buildTextPrompt(system, history, card) {
-  const lines = history.map((m) => `${m.role === 'user' ? USER_NAME : card.name}: ${m.content}`);
-  return `${system}\n\n${lines.join('\n')}\n${card.name}:`;
-}
+const CLAUDE_BUDGET = { min: 1024, low: 2048, medium: 4096, high: 8192, max: 16000 };
+const GEMINI_BUDGET = { min: 0, low: 1024, medium: 8192, high: 16384, max: 24576 };
+const OPENAI_EFFORT = { min: 'minimal', low: 'low', medium: 'medium', high: 'high', max: 'high' };
 
-function cleanTextReply(text, card) {
-  let t = String(text || '');
-  for (const s of [`\n${USER_NAME}:`, `\n${card.name}:`]) {
-    const i = t.indexOf(s);
-    if (i >= 0) t = t.slice(0, i);
-  }
-  return t.trim();
-}
-
-// ---------- 送出 ----------
+// ---------- 組請求 ----------
 /**
- * conn: {source, url, key, model, maxTokens}
- * history: [{role:'user'|'assistant', content}]
- * 回傳 {text, tokens, model, finish}
+ * 回傳 { url, headers, body, format:'sse'|'ndjson'|null, onEvent(json, st), parse(json, st) }
+ * st = {text, reasoning, tokens, model, finish}
  */
-async function generate(conn, card, history, { onProgress, systemOverride } = {}) {
+function buildRequest(conn, preset, built, card, stream) {
   const p = PROVIDERS[conn.source];
-  if (!p) throw new Error('未知的來源：' + conn.source);
   const base = trimSlash(conn.url);
-  if (!base) throw new Error('請先在設定填入端點網址');
-  if (p.key === true && !conn.key) throw new Error('請先在設定填入 API 金鑰');
-  const needsModel = !['kobold', 'horde', 'llamacpp'].includes(p.kind) && !(p.kind === 'tc' && p.id === 'koboldcpp');
-  if (needsModel && !conn.model) throw new Error('請先在設定選擇模型');
-
-  const system = systemOverride ?? buildSystemPrompt(card);
-  const max = Math.max(1, Number(conn.maxTokens) || 30);
-  const msgs = history.map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.content }));
+  const max = Math.max(1, Math.round(preset.max_tokens) || 300);
+  const effort = preset.reasoning_effort || 'auto';
+  const stops = [`\n${USER_NAME}:`];
 
   switch (p.kind) {
     case 'openai':
     case 'azure': {
-      const body = { messages: [{ role: 'system', content: system }, ...msgs] };
+      const body = { messages: built.messages, ...samplerValues(preset, conn.source, true) };
       body[p.tokenParam || 'max_tokens'] = max;
+      if (stream) body.stream = true;
+      if (stream && p.id === 'openai') body.stream_options = { include_usage: true };
+      if (p.id === 'openrouter') {
+        if (preset.show_thoughts) body.include_reasoning = true;
+        if (effort !== 'auto') body.reasoning = { effort: { min: 'low', max: 'high' }[effort] || effort };
+      } else if (effort !== 'auto') {
+        body.reasoning_effort = OPENAI_EFFORT[effort];
+      }
       let url, headers;
       if (p.kind === 'azure') {
         url = `${base}/openai/deployments/${encodeURIComponent(conn.model)}/chat/completions?api-version=2024-10-21`;
@@ -169,108 +232,311 @@ async function generate(conn, card, history, { onProgress, systemOverride } = {}
         headers = jsonHeaders(bearer(conn.key));
         if (p.id === 'openrouter') Object.assign(headers, { 'HTTP-Referer': 'https://github.com/Ynike869/Mini-Phone', 'X-Title': 'MiniPhone' });
       }
-      const j = await httpJson({ method: 'POST', url, headers, body: JSON.stringify(body) });
-      const c = j.choices && j.choices[0];
-      let text = c && c.message ? c.message.content : '';
-      if (Array.isArray(text)) text = text.map((x) => x.text || '').join('');
-      return { text: String(text || '').trim(), tokens: j.usage && j.usage.completion_tokens, model: j.model || conn.model, finish: c && c.finish_reason };
+      return {
+        url, headers, body, format: 'sse',
+        onEvent(j, st) {
+          const c = j.choices && j.choices[0];
+          if (c && c.delta) {
+            const d = c.delta;
+            if (typeof d.content === 'string') st.text += d.content;
+            const r = d.reasoning_content ?? d.reasoning;
+            if (typeof r === 'string') st.reasoning += r;
+          }
+          if (c && c.finish_reason) st.finish = c.finish_reason;
+          if (j.usage && j.usage.completion_tokens != null) st.tokens = j.usage.completion_tokens;
+          if (j.model) st.model = j.model;
+        },
+        parse(j, st) {
+          const c = j.choices && j.choices[0];
+          let text = c && c.message ? c.message.content : '';
+          if (Array.isArray(text)) text = text.map((x) => x.text || '').join('');
+          st.text = String(text || '');
+          const m = (c && c.message) || {};
+          st.reasoning = String(m.reasoning_content ?? m.reasoning ?? '');
+          st.tokens = j.usage && j.usage.completion_tokens;
+          st.model = j.model || st.model;
+          st.finish = c && c.finish_reason;
+        },
+      };
     }
     case 'claude': {
-      const body = { model: conn.model, max_tokens: max, system, messages: alternate(msgs) };
-      const j = await httpJson({
-        method: 'POST', url: `${base}/messages`,
+      const { system, messages } = splitSystem(built.messages);
+      const body = { model: conn.model, max_tokens: max, messages, ...samplerValues(preset, conn.source, true) };
+      if (system) body.system = system;
+      if (effort !== 'auto') {
+        const budget = CLAUDE_BUDGET[effort];
+        body.thinking = { type: 'enabled', budget_tokens: budget };
+        body.max_tokens = max + budget;
+        delete body.temperature; delete body.top_k; delete body.top_p; // 思考模式不能改這些
+      }
+      if (stream) body.stream = true;
+      return {
+        url: `${base}/messages`,
         headers: jsonHeaders({ 'x-api-key': conn.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }),
-        body: JSON.stringify(body),
-      });
-      const text = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
-      return { text: text.trim(), tokens: j.usage && j.usage.output_tokens, model: j.model || conn.model, finish: j.stop_reason };
+        body, format: 'sse',
+        onEvent(j, st) {
+          if (j.type === 'message_start' && j.message) st.model = j.message.model || st.model;
+          if (j.type === 'content_block_delta' && j.delta) {
+            if (j.delta.type === 'text_delta') st.text += j.delta.text;
+            if (j.delta.type === 'thinking_delta') st.reasoning += j.delta.thinking;
+          }
+          if (j.type === 'message_delta') {
+            if (j.usage) st.tokens = j.usage.output_tokens;
+            if (j.delta && j.delta.stop_reason) st.finish = j.delta.stop_reason;
+          }
+          if (j.type === 'error') st.error = (j.error && j.error.message) || 'Claude 回傳錯誤';
+        },
+        parse(j, st) {
+          const blocks = j.content || [];
+          st.text = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('');
+          st.reasoning = blocks.filter((b) => b.type === 'thinking').map((b) => b.thinking).join('\n');
+          st.tokens = j.usage && j.usage.output_tokens;
+          st.model = j.model || st.model;
+          st.finish = j.stop_reason;
+        },
+      };
     }
     case 'gemini':
     case 'vertex': {
-      const contents = alternate(msgs).map((m) => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.content }] }));
-      const body = { systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: max } };
-      const model = encodeURIComponent(conn.model.replace(/^models\//, ''));
+      const { system, messages } = splitSystem(built.messages);
+      const contents = messages.map((m) => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.content }] }));
+      const s = samplerValues(preset, conn.source, true);
+      const generationConfig = { maxOutputTokens: max };
+      if ('temperature' in s) generationConfig.temperature = s.temperature;
+      if ('top_p' in s) generationConfig.topP = s.top_p;
+      if ('top_k' in s) generationConfig.topK = s.top_k;
+      const modelName = conn.model.replace(/^models\//, '');
+      const thinks = /2\.5|[3-9]\.\d|thinking/i.test(modelName);
+      if (thinks) {
+        generationConfig.thinkingConfig = { includeThoughts: !!preset.show_thoughts };
+        if (effort !== 'auto') generationConfig.thinkingConfig.thinkingBudget = effort === 'min' && /pro/i.test(modelName) ? 128 : GEMINI_BUDGET[effort];
+      }
+      const body = { contents, generationConfig };
+      if (system) body.systemInstruction = { parts: [{ text: system }] };
+      const model = encodeURIComponent(modelName);
+      const action = stream ? 'streamGenerateContent' : 'generateContent';
       let url, headers;
       if (p.kind === 'gemini') {
-        url = `${trimV1(base).replace(/\/v1beta$/, '')}/v1beta/models/${model}:generateContent`;
+        url = `${trimV1(base).replace(/\/v1beta$/, '')}/v1beta/models/${model}:${action}${stream ? '?alt=sse' : ''}`;
         headers = jsonHeaders({ 'x-goog-api-key': conn.key });
       } else {
-        url = `${base}/v1/publishers/google/models/${model}:generateContent?key=${encodeURIComponent(conn.key)}`;
+        url = `${base}/v1/publishers/google/models/${model}:${action}?${stream ? 'alt=sse&' : ''}key=${encodeURIComponent(conn.key)}`;
         headers = jsonHeaders();
       }
-      const j = await httpJson({ method: 'POST', url, headers, body: JSON.stringify(body) });
-      if (j.promptFeedback && j.promptFeedback.blockReason) throw new Error('被安全過濾擋下：' + j.promptFeedback.blockReason);
-      const cand = j.candidates && j.candidates[0];
-      const text = cand && cand.content && cand.content.parts ? cand.content.parts.filter((x) => !x.thought).map((x) => x.text || '').join('') : '';
-      return { text: text.trim(), tokens: j.usageMetadata && j.usageMetadata.candidatesTokenCount, model: j.modelVersion || conn.model, finish: cand && cand.finishReason };
+      const take = (j, st, append) => {
+        if (j.promptFeedback && j.promptFeedback.blockReason) st.error = '被安全過濾擋下：' + j.promptFeedback.blockReason;
+        const cand = j.candidates && j.candidates[0];
+        const parts = (cand && cand.content && cand.content.parts) || [];
+        const text = parts.filter((x) => !x.thought).map((x) => x.text || '').join('');
+        const thought = parts.filter((x) => x.thought).map((x) => x.text || '').join('');
+        if (append) { st.text += text; st.reasoning += thought; } else { st.text = text; st.reasoning = thought; }
+        if (cand && cand.finishReason) st.finish = cand.finishReason;
+        if (j.usageMetadata && j.usageMetadata.candidatesTokenCount != null) st.tokens = j.usageMetadata.candidatesTokenCount;
+        if (j.modelVersion) st.model = j.modelVersion;
+      };
+      return { url, headers, body, format: 'sse', onEvent: (j, st) => take(j, st, true), parse: (j, st) => take(j, st, false) };
     }
     case 'tc': {
-      const prompt = buildTextPrompt(system, msgs, card);
-      const body = { prompt, max_tokens: max, temperature: 0.7, stop: [`\n${USER_NAME}:`] };
+      const body = { prompt: messagesToText(built.messages, card), max_tokens: max, stop: stops, ...samplerValues(preset, conn.source, false) };
+      body.rep_pen = body.repetition_penalty;
       if (conn.model) body.model = conn.model;
-      const url = `${trimV1(base)}${p.prefix || ''}/v1/completions`;
-      const j = await httpJson({ method: 'POST', url, headers: jsonHeaders(bearer(conn.key)), body: JSON.stringify(body) });
-      const c = j.choices && j.choices[0];
-      return { text: cleanTextReply(c && c.text, card), tokens: j.usage && j.usage.completion_tokens, model: j.model || conn.model || p.name, finish: c && c.finish_reason };
+      if (stream) body.stream = true;
+      return {
+        url: `${trimV1(base)}${p.prefix || ''}/v1/completions`,
+        headers: jsonHeaders(bearer(conn.key)), body, format: 'sse',
+        onEvent(j, st) {
+          const c = j.choices && j.choices[0];
+          if (c && typeof c.text === 'string') st.text += c.text;
+          if (c && c.finish_reason) st.finish = c.finish_reason;
+          if (j.usage && j.usage.completion_tokens != null) st.tokens = j.usage.completion_tokens;
+          if (j.model) st.model = j.model;
+        },
+        parse(j, st) {
+          const c = j.choices && j.choices[0];
+          st.text = (c && c.text) || '';
+          st.tokens = j.usage && j.usage.completion_tokens;
+          st.model = j.model || st.model;
+          st.finish = c && c.finish_reason;
+        },
+      };
     }
     case 'llamacpp': {
-      const prompt = buildTextPrompt(system, msgs, card);
-      const j = await httpJson({
-        method: 'POST', url: `${trimV1(base)}/completion`, headers: jsonHeaders(bearer(conn.key)),
-        body: JSON.stringify({ prompt, n_predict: max, stop: [`\n${USER_NAME}:`], cache_prompt: true }),
-      });
-      return { text: cleanTextReply(j.content, card), tokens: j.tokens_predicted, model: j.model || conn.model || 'llama.cpp', finish: j.stop_type };
+      const s = samplerValues(preset, conn.source, false);
+      const body = { prompt: messagesToText(built.messages, card), n_predict: max, stop: stops, cache_prompt: true,
+        temperature: s.temperature, top_p: s.top_p, top_k: s.top_k, min_p: s.min_p, repeat_penalty: s.repetition_penalty,
+        frequency_penalty: s.frequency_penalty, presence_penalty: s.presence_penalty };
+      if (stream) body.stream = true;
+      return {
+        url: `${trimV1(base)}/completion`, headers: jsonHeaders(bearer(conn.key)), body, format: 'sse',
+        onEvent(j, st) {
+          if (typeof j.content === 'string') st.text += j.content;
+          if (j.tokens_predicted != null) st.tokens = j.tokens_predicted;
+          if (j.stop_type) st.finish = j.stop_type;
+        },
+        parse(j, st) { st.text = j.content || ''; st.tokens = j.tokens_predicted; st.model = j.model || st.model; st.finish = j.stop_type; },
+      };
     }
     case 'ollama': {
-      const prompt = buildTextPrompt(system, msgs, card);
-      const j = await httpJson({
-        method: 'POST', url: `${trimV1(base)}/api/generate`, headers: jsonHeaders(),
-        body: JSON.stringify({ model: conn.model, prompt, raw: true, stream: false, options: { num_predict: max, stop: [`\n${USER_NAME}:`] } }),
-        timeoutMs: 300000,
-      });
-      return { text: cleanTextReply(j.response, card), tokens: j.eval_count, model: j.model || conn.model, finish: j.done_reason };
+      const s = samplerValues(preset, conn.source, false);
+      const options = { num_predict: max, num_ctx: preset.max_context, stop: stops, temperature: s.temperature, top_p: s.top_p, top_k: s.top_k,
+        min_p: s.min_p, repeat_penalty: s.repetition_penalty, frequency_penalty: s.frequency_penalty, presence_penalty: s.presence_penalty };
+      return {
+        url: `${trimV1(base)}/api/generate`, headers: jsonHeaders(),
+        body: { model: conn.model, prompt: messagesToText(built.messages, card), raw: true, stream: !!stream, options },
+        format: 'ndjson',
+        onEvent(j, st) {
+          if (typeof j.response === 'string') st.text += j.response;
+          if (typeof j.thinking === 'string') st.reasoning += j.thinking;
+          if (j.eval_count != null) st.tokens = j.eval_count;
+          if (j.done_reason) st.finish = j.done_reason;
+          if (j.error) st.error = j.error;
+        },
+        parse(j, st) { st.text = j.response || ''; st.reasoning = j.thinking || ''; st.tokens = j.eval_count; st.model = j.model || st.model; st.finish = j.done_reason; },
+      };
     }
     case 'kobold': {
-      const prompt = buildTextPrompt(system, msgs, card);
-      const j = await httpJson({
-        method: 'POST', url: `${trimV1(base)}/api/v1/generate`, headers: jsonHeaders(),
-        body: JSON.stringify({ prompt, max_length: max, stop_sequence: [`\n${USER_NAME}:`] }),
-        timeoutMs: 300000,
-      });
-      return { text: cleanTextReply(j.results && j.results[0] && j.results[0].text, card), model: conn.model || 'KoboldAI' };
+      const s = samplerValues(preset, conn.source, false);
+      return {
+        url: `${trimV1(base)}/api/v1/generate`, headers: jsonHeaders(),
+        body: { prompt: messagesToText(built.messages, card), max_length: max, max_context_length: preset.max_context, stop_sequence: stops,
+          temperature: s.temperature, top_p: s.top_p, top_k: s.top_k, min_p: s.min_p, rep_pen: s.repetition_penalty },
+        format: null,
+        parse(j, st) { st.text = (j.results && j.results[0] && j.results[0].text) || ''; st.model = st.model || 'KoboldAI'; },
+      };
     }
     case 'novelai': {
-      const prompt = buildTextPrompt(system, msgs, card);
-      const j = await httpJson({
-        method: 'POST', url: `${base}/ai/generate`, headers: jsonHeaders(bearer(conn.key)),
-        body: JSON.stringify({ input: prompt, model: conn.model, parameters: { max_length: Math.min(max, 150), min_length: 1, temperature: 1, use_string: true } }),
-      });
-      return { text: cleanTextReply(j.output, card), model: conn.model };
+      const s = samplerValues(preset, conn.source, false);
+      return {
+        url: `${base}/ai/generate`, headers: jsonHeaders(bearer(conn.key)),
+        body: { input: messagesToText(built.messages, card), model: conn.model,
+          parameters: { max_length: Math.min(max, 150), min_length: 1, use_string: true, temperature: s.temperature, top_p: s.top_p,
+            top_k: s.top_k, min_p: s.min_p, repetition_penalty: s.repetition_penalty } },
+        format: null,
+        parse(j, st) { st.text = j.output || ''; },
+      };
     }
-    case 'horde':
-      return hordeGenerate(base, conn, buildTextPrompt(system, msgs, card), max, card, onProgress);
     default:
       throw new Error('還不支援的格式：' + p.kind);
   }
 }
 
-async function hordeGenerate(base, conn, prompt, max, card, onProgress) {
-  const headers = jsonHeaders({ apikey: conn.key || '0000000000', 'Client-Agent': 'MiniPhone:0.1:github.com/Ynike869/Mini-Phone' });
-  const body = { prompt, params: { n: 1, max_length: Math.max(16, max), max_context_length: 2048, stop_sequence: [`\n${USER_NAME}:`] } };
+function cleanTextReply(text, card) {
+  let t = String(text || '');
+  for (const s of [`\n${USER_NAME}:`, `\n${card.name}:`]) {
+    const i = t.indexOf(s);
+    if (i >= 0) t = t.slice(0, i);
+  }
+  return t;
+}
+
+/** 把狀態整理成畫面要的樣子（拆出 <think>、文字補全切掉多寫的下一句） */
+function viewOf(st, card, kind) {
+  let text = st.text;
+  let reasoning = st.reasoning;
+  let thinking = false;
+  if (!reasoning) {
+    const s = splitThinkTags(text);
+    if (s.reasoning || s.open) { reasoning = s.reasoning; text = s.text; thinking = s.open; }
+  }
+  if (['tc', 'llamacpp', 'ollama', 'kobold', 'novelai', 'horde'].includes(kind)) text = cleanTextReply(text, card);
+  return { text: text.trim(), reasoning: reasoning.trim(), thinking, tokens: st.tokens, model: st.model, finish: st.finish };
+}
+
+// ---------- 送出 ----------
+/**
+ * 回傳 {text, reasoning, tokens, model, finish, stopped, used, maxContext, reasoningSeconds}
+ * opts.onUpdate(view) 串流時一直被呼叫；opts.stopper 可中途停止
+ */
+async function generate(conn, preset, card, history, opts = {}) {
+  const p = PROVIDERS[conn.source];
+  if (!p) throw new Error('未知的來源：' + conn.source);
+  const base = trimSlash(conn.url);
+  if (!base) throw new Error('請先在設定填入端點網址');
+  if (p.key === true && !conn.key) throw new Error('請先在設定填入 API 金鑰');
+  const needsModel = !['kobold', 'horde', 'llamacpp'].includes(p.kind) && p.id !== 'koboldcpp';
+  if (needsModel && !conn.model) throw new Error('請先在設定選擇模型');
+
+  const built = buildPrompt(preset, card, history);
+  const st = { text: '', reasoning: '', tokens: undefined, model: conn.model || p.name, finish: undefined };
+  const t0 = Date.now();
+  let firstReason = 0;
+  let firstText = 0;
+  const stopper = opts.stopper;
+  const onUpdate = opts.onUpdate || (() => {});
+  const finish = (stopped) => {
+    const v = viewOf(st, card, p.kind);
+    if (v.tokens == null && v.text) v.tokens = estimateTokens(v.text);
+    const end = firstText || Date.now();
+    return { ...v, stopped: !!stopped, used: built.used, maxContext: built.maxContext,
+      keptHistory: built.keptHistory, totalHistory: built.totalHistory,
+      reasoningSeconds: v.reasoning ? Math.max(0.1, ((end - (firstReason || t0)) / 1000)) : null, seconds: (Date.now() - t0) / 1000 };
+  };
+
+  if (p.kind === 'horde') {
+    const r = await hordeGenerate(base, conn, preset, messagesToText(built.messages, card), stopper, onUpdate);
+    Object.assign(st, r);
+    return finish(stopper && stopper.stopped);
+  }
+
+  const stream = !!preset.stream && supportsStream(conn.source);
+  const req = buildRequest(conn, preset, built, card, stream);
+  const payload = { method: 'POST', url: req.url, headers: req.headers, body: JSON.stringify(req.body) };
+
+  if (stream) {
+    let last = 0;
+    const tick = () => {
+      if (st.reasoning && !firstReason) firstReason = Date.now();
+      const v = viewOf(st, card, p.kind);
+      if (v.text && !firstText) firstText = Date.now();
+      const now = Date.now();
+      if (now - last > 50) { last = now; onUpdate({ ...v, tokens: v.tokens ?? estimateTokens(v.text + v.reasoning), used: built.used, maxContext: built.maxContext }); }
+    };
+    const feed = lineParser(req.format, (j) => { req.onEvent(j, st); tick(); });
+    const res = await httpStream(payload, feed, stopper);
+    feed('\n');
+    if (res.status >= 400) throw new ApiError(res.status, pickErrorText(res.text));
+    if (st.error) throw new Error(st.error);
+    return finish(res.cancelled);
+  }
+
+  // 不串流：等整段回來
+  const pending = httpJson({ ...payload, timeoutMs: 300000 });
+  let j;
+  if (stopper) {
+    const cancelled = new Promise((resolve) => stopper.onStop(() => resolve(null)));
+    j = await Promise.race([pending, cancelled]);
+    if (j === null) return finish(true);
+  } else j = await pending;
+  req.parse(j, st);
+  if (st.error) throw new Error(st.error);
+  if (st.reasoning) firstReason = t0;
+  firstText = Date.now();
+  const v = finish(false);
+  onUpdate(v);
+  return v;
+}
+
+async function hordeGenerate(base, conn, preset, prompt, stopper, onUpdate) {
+  const headers = jsonHeaders({ apikey: conn.key || '0000000000', 'Client-Agent': 'MiniPhone:0.2:github.com/Ynike869/Mini-Phone' });
+  const s = samplerValues(preset, conn.source, false);
+  const body = { prompt, params: { n: 1, max_length: Math.max(16, Math.min(512, preset.max_tokens)), max_context_length: Math.min(preset.max_context, 8192),
+    stop_sequence: [`\n${USER_NAME}:`], temperature: s.temperature, top_p: s.top_p, top_k: s.top_k, min_p: s.min_p, rep_pen: s.repetition_penalty } };
   if (conn.model) body.models = [conn.model];
   const start = await httpJson({ method: 'POST', url: `${base}/v2/generate/text/async`, headers, body: JSON.stringify(body) });
   if (!start.id) throw new Error('AI Horde 沒有接受請求：' + JSON.stringify(start).slice(0, 200));
+  if (stopper) stopper.onStop(() => { http({ method: 'DELETE', url: `${base}/v2/generate/text/status/${start.id}`, headers }).catch(() => {}); });
   const deadline = Date.now() + 5 * 60 * 1000;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 3000));
-    const s = await httpJson({ url: `${base}/v2/generate/text/status/${start.id}`, headers });
-    if (s.faulted) throw new Error('AI Horde 生成失敗');
-    if (s.is_possible === false) throw new Error('AI Horde 目前沒有可用的工作者能跑這個請求');
-    if (s.done && s.generations && s.generations[0]) {
-      const g = s.generations[0];
-      return { text: cleanTextReply(g.text, card), model: g.model || conn.model || 'AI Horde' };
+    if (stopper && stopper.stopped) return { text: '' };
+    const st = await httpJson({ url: `${base}/v2/generate/text/status/${start.id}`, headers });
+    if (st.faulted) throw new Error('AI Horde 生成失敗');
+    if (st.is_possible === false) throw new Error('AI Horde 目前沒有可用的工作者能跑這個請求');
+    if (st.done && st.generations && st.generations[0]) {
+      const g = st.generations[0];
+      return { text: g.text || '', model: g.model || conn.model || 'AI Horde' };
     }
-    if (onProgress) onProgress(`排隊中：第 ${s.queue_position ?? '?'} 位，約 ${s.wait_time ?? '?'} 秒`);
+    onUpdate({ text: '', reasoning: '', status: `排隊中：第 ${st.queue_position ?? '?'} 位，約 ${st.wait_time ?? '?'} 秒` });
   }
   throw new Error('AI Horde 等太久（超過 5 分鐘）');
 }
@@ -327,16 +593,22 @@ async function listModels(conn) {
 }
 
 /** 測試連線：先抓模型清單（能抓的話），再送一則極短訊息。 */
-async function testConnection(conn, card, onProgress) {
+
+/** 測試連線：先抓模型清單（能抓的話），再送一則極短訊息（不串流、30 tokens）。 */
+async function testConnection(conn, card) {
   const result = { models: null, modelError: null, reply: null };
   try {
     result.models = await listModels(conn);
   } catch (e) {
     result.modelError = e.message;
   }
-  const t0 = Date.now();
-  const r = await generate(conn, card, [{ role: 'user', content: 'Hi' }], { onProgress, systemOverride: 'Reply with just "OK".' });
+  const preset = defaultPreset();
+  preset.stream = false;
+  preset.max_tokens = 30;
+  preset.prompts = [{ identifier: 'main', name: 'Main Prompt', role: 'system', content: 'Reply with just "OK".' }, { identifier: 'chatHistory', marker: true }];
+  preset.prompt_order = [{ identifier: 'main', enabled: true }, { identifier: 'chatHistory', enabled: true }];
+  const r = await generate(conn, preset, card, [{ role: 'user', content: 'Hi' }]);
   result.reply = r;
-  result.seconds = (Date.now() - t0) / 1000;
+  result.seconds = r.seconds;
   return result;
 }

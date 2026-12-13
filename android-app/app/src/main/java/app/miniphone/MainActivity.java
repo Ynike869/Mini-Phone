@@ -14,8 +14,11 @@ import android.webkit.WebViewClient;
 /** 外殼：介面全部在 assets/www，連線與金鑰交給 NativeBridge。 */
 public class MainActivity extends Activity {
     private static final int REQ_FILE = 1001;
+    private static final int REQ_SAVE = 1002;
     private WebView webView;
     private ValueCallback<Uri[]> fileCallback;
+    private NativeBridge bridge;
+    private String pendingSave;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -30,7 +33,8 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(true);
         s.setTextZoom(100);
 
-        webView.addJavascriptInterface(new NativeBridge(this, webView), "NativeBridge");
+        bridge = new NativeBridge(this, webView);
+        webView.addJavascriptInterface(bridge, "NativeBridge");
         webView.setWebViewClient(new WebViewClient());
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -59,9 +63,36 @@ public class MainActivity extends Activity {
         }
     }
 
+    void saveFile(String fileName, String content) {
+        pendingSave = content;
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/json");
+        i.putExtra(Intent.EXTRA_TITLE, fileName);
+        try {
+            startActivityForResult(i, REQ_SAVE);
+        } catch (Exception e) {
+            pendingSave = null;
+            bridge.notifySaved(false);
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_SAVE) {
+            boolean ok = false;
+            if (resultCode == RESULT_OK && data != null && data.getData() != null && pendingSave != null) {
+                try (java.io.OutputStream os = getContentResolver().openOutputStream(data.getData(), "wt")) {
+                    os.write(pendingSave.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    ok = true;
+                } catch (Exception ignored) {
+                }
+            }
+            pendingSave = null;
+            bridge.notifySaved(ok);
+            return;
+        }
         if (requestCode != REQ_FILE || fileCallback == null) return;
         Uri[] result = null;
         if (resultCode == RESULT_OK && data != null && data.getData() != null) {
