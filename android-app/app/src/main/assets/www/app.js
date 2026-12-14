@@ -1,6 +1,6 @@
 // 介面核心：狀態、導覽、聊天窗口。其他頁在 settings.js、presetpage.js、cardpage.js。
 /* global PROVIDERS, DEFAULT_CARD, normalizeCard, generate, hasNative, makeStopper, buildPrompt,
-   defaultPreset, BUILTIN_PRESET_NAME, renderSettings, renderCard, renderPresetPage */
+   defaultPreset, BUILTIN_PRESET_NAME, renderSettings, renderCard, renderPresetPage, renderHome, renderChars */
 
 const $ = (id) => document.getElementById(id);
 const LS = {
@@ -10,19 +10,73 @@ const LS = {
 
 // ---------- 狀態 ----------
 const settings = Object.assign({ source: 'custom', per: {}, status: null }, LS.get('settings', {}));
-let card = LS.get('card', null) || normalizeCard(DEFAULT_CARD);
-let chat = LS.get('chat', null) || freshChat();
+// 角色：chars = [{id, name, ...}]；聊天：chats = {id: {id, charId, messages, updated}}
+let chars = LS.get('chars', null);
+let chats = LS.get('chats', null);
+if (!chars) {
+  // 從 0.2 以前的單一角色、單一聊天搬過來
+  const def = { ...normalizeCard(DEFAULT_CARD), id: 'default' };
+  chars = [def];
+  chats = {};
+  const oldCard = LS.get('card', null);
+  const oldChat = LS.get('chat', null);
+  let oldId = 'default';
+  if (oldCard && oldCard.imported) { oldId = 'c' + Date.now().toString(36); chars.push({ ...oldCard, id: oldId }); }
+  if (oldChat && oldChat.messages && oldChat.messages.length) {
+    const last = oldChat.messages[oldChat.messages.length - 1];
+    chats.ch1 = { id: 'ch1', charId: oldId, messages: oldChat.messages, updated: (last && last.at) || Date.now() };
+    LS.set('currentChat', 'ch1');
+  }
+  LS.set('chars', chars);
+  LS.set('chats', chats);
+}
+chats = chats || {};
+let card = chars[0];
+let chat = null;
+let viewCharId = null; // 角色卡頁正在看的角色
+{
+  const cur = chats[LS.get('currentChat', '')];
+  if (cur) { chat = cur; card = chars.find((c) => c.id === cur.charId) || chars[0]; }
+}
+
 const presets = LS.get('presets', null) || { [BUILTIN_PRESET_NAME]: defaultPreset() };
 if (!presets[BUILTIN_PRESET_NAME]) presets[BUILTIN_PRESET_NAME] = defaultPreset();
 let presetName = LS.get('presetName', BUILTIN_PRESET_NAME);
 if (!presets[presetName]) presetName = BUILTIN_PRESET_NAME;
 let busy = null; // 生成中時是 {stopper, view}
 
-function freshChat() {
-  return { messages: card.first_mes ? [{ role: 'assistant', content: card.first_mes, greeting: true, at: Date.now() }] : [] };
-}
 function saveSettings() { LS.set('settings', settings); }
-function saveChat() { LS.set('chat', chat); }
+function saveChars() { LS.set('chars', chars); }
+function saveChat() {
+  if (!chat) return;
+  chat.updated = Date.now();
+  chats[chat.id] = chat;
+  LS.set('chats', chats);
+}
+function charById(id) { return chars.find((c) => c.id === id); }
+function chatsOf(charId) { return Object.values(chats).filter((c) => c.charId === charId).sort((a, b) => b.updated - a.updated); }
+
+/** 開一段新聊天（放開場白） */
+function newChat(charId) {
+  const c = charById(charId);
+  const id = 'ch' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  chats[id] = { id, charId, updated: Date.now(),
+    messages: c && c.first_mes ? [{ role: 'assistant', content: c.first_mes, greeting: true, at: Date.now() }] : [] };
+  LS.set('chats', chats);
+  return id;
+}
+function openChat(id) {
+  if (!chats[id]) return;
+  chat = chats[id];
+  card = charById(chat.charId) || chars[0];
+  LS.set('currentChat', id);
+  if (location.hash === '#chat') show('chat'); else location.hash = 'chat';
+}
+/** 點角色：有聊過就回到最近那段，沒有就開新的 */
+function startChat(charId) {
+  const list = chatsOf(charId);
+  openChat(list.length ? list[0].id : newChat(charId));
+}
 function savePresets() { LS.set('presets', presets); LS.set('presetName', presetName); }
 function preset() { return presets[presetName]; }
 
@@ -66,20 +120,23 @@ function paintAvatar(node) {
 const fmt = (n) => Number(n).toLocaleString('en-US');
 
 // ---------- 導覽 ----------
-const SCREENS = ['chat', 'settings', 'card', 'preset'];
+const SCREENS = ['home', 'chat', 'settings', 'card', 'preset', 'chars', 'worldbook'];
 function show(name) {
-  if (!SCREENS.includes(name)) name = 'chat';
+  if (!SCREENS.includes(name)) name = 'home';
+  if (name === 'chat' && !chat) name = 'home';
   for (const s of SCREENS) $(s).hidden = s !== name;
   if (name === 'settings') renderSettings();
   if (name === 'card') renderCard();
   if (name === 'preset') renderPresetPage();
   if (name === 'chat') renderChat();
+  if (name === 'home') renderHome();
+  if (name === 'chars') renderChars();
 }
-window.addEventListener('hashchange', () => show(location.hash.slice(1) || 'chat'));
+window.addEventListener('hashchange', () => show(location.hash.slice(1) || 'home'));
 document.addEventListener('click', (e) => {
   const go = e.target.closest('[data-go]');
   if (go) location.hash = go.dataset.go;
-  if (e.target.closest('[data-back]')) history.length > 1 ? history.back() : (location.hash = 'chat');
+  if (e.target.closest('[data-back]')) history.length > 1 ? history.back() : (location.hash = 'home');
 });
 
 // ---------- ① 聊天 ----------

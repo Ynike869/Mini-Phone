@@ -10,7 +10,7 @@
     - `prompt.js`：照提示詞條目組訊息、依最大上下文裁掉最舊的聊天紀錄（token 用字數粗估）、`<think>` 拆分。
     - `api.js`：HTTP（一般＋串流）、各格式的請求與串流解析（openai / claude / gemini / vertex / azure / tc / llamacpp / ollama / kobold / novelai / horde）、思考強度換算、模型清單、錯誤訊息。
     - `card.js`：默認角色卡、酒館卡匯入（PNG tEXt `chara`/`ccv3`、JSON，V1/V2/V3）。
-    - `app.js`：狀態、導覽、聊天畫面；`settings.js` API 設定；`presetpage.js` 預設頁；`cardpage.js` 角色卡頁。資料存在 localStorage（`mp.*`）。
+    - `app.js`：狀態（多角色 `mp.chars`、多聊天 `mp.chats`、目前聊天 `mp.currentChat`，含 0.2 以前單一角色資料的搬移）、導覽、聊天畫面；`home.js` 首頁與角色目錄；`settings.js` API 設定；`presetpage.js` 預設頁；`cardpage.js` 角色卡頁。資料存在 localStorage（`mp.*`）。
 - `tools/mock-server.js`：假伺服器，模擬各家 API 回應。
 - `tools/test-app.js`：Playwright 自動測試＋截圖：`node tools/test-app.js /tmp/shots`。
 

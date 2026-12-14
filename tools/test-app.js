@@ -143,7 +143,7 @@ process.on('unhandledRejection', (e) => { console.error(e.message); process.exit
 
   // 4. 介面操作：設定 → 測試連線 → 聊天
   await page.screenshot({ path: `${OUT}/1-chat-start.png` });
-  await page.click('[data-go="settings"]'); await page.waitForSelector('#settings:not([hidden])');
+  await page.click('section:not([hidden]) [data-go="settings"]'); await page.waitForSelector('#settings:not([hidden])');
   await page.selectOption('#apiType', 'chat');
   await page.selectOption('#source', 'custom');
   await page.fill('#url', M + '/v1');
@@ -170,7 +170,10 @@ process.on('unhandledRejection', (e) => { console.error(e.message); process.exit
   check(/連線成功/.test(tr), '測試連線', tr.replace(/\n/g, ' / '));
   await page.screenshot({ path: `${OUT}/2-settings.png` });
 
-  await page.click('section:not([hidden]) [data-back]'); await page.waitForSelector('#chat:not([hidden])');
+  await page.click('section:not([hidden]) [data-back]'); await page.waitForSelector('#home:not([hidden])');
+  check(/已連線/.test(await page.textContent('#homeStatus')), '首頁顯示連線狀態', await page.textContent('#homeStatus'));
+  check(await page.$$eval('#charStrip .sc span', (x) => x.map((n) => n.textContent).join(',')) === '小悠,新角色', '常聊的角色列出小悠');
+  await page.click('#charStrip .sc >> nth=0'); await page.waitForSelector('#chat:not([hidden])');
   await page.fill('#input', '哈囉，聽得到嗎？');
   await page.click('#send');
   await page.waitForFunction(() => document.querySelectorAll('.m.ai').length >= 2 && !document.getElementById('liveRow'));
@@ -231,7 +234,7 @@ process.on('unhandledRejection', (e) => { console.error(e.message); process.exit
   await page.screenshot({ path: `${OUT}/9-thinking.png` });
 
   // 4d. 預設頁
-  await page.click('[data-go="preset"]'); await page.waitForSelector('#preset:not([hidden])');
+  await page.click('section:not([hidden]) [data-go="preset"]'); await page.waitForSelector('#preset:not([hidden])');
   check(await page.inputValue('#presetSelect') === '內建預設', '預設頁顯示內建預設');
   await page.screenshot({ path: `${OUT}/10-preset-params.png`, fullPage: true });
   const tempNum = page.locator('#tabParams .it', { hasText: '溫度' }).locator('input[type=number]');
@@ -281,7 +284,7 @@ process.on('unhandledRejection', (e) => { console.error(e.message); process.exit
   check(/MAIN-EDITED for 小悠/.test(sys) && /CUSTOM-RULE/.test(sys) && !/personality/.test(sys), '送出的提示詞反映編輯／開關／新增');
   check(reqs[reqs.length - 1].body.temperature === 0.55 && reqs[reqs.length - 1].body.stream === true, '送出時帶預設的溫度與串流');
   // 匯出（瀏覽器會下載檔案）、另存、刪除
-  await page.click('[data-go="preset"]'); await page.waitForSelector('#preset:not([hidden])');
+  await page.click('section:not([hidden]) [data-go="preset"]'); await page.waitForSelector('#preset:not([hidden])');
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#presetExport')]);
   const exported = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
   check(exported.temperature === 0.55 && exported.prompt_order[0].character_id === 100001 && exported.prompts.some((x) => x.content === 'CUSTOM-RULE'), '匯出成酒館格式', dl.suggestedFilename());
@@ -303,21 +306,53 @@ process.on('unhandledRejection', (e) => { console.error(e.message); process.exit
   check(await page.inputValue('#presetSelect') === '內建預設' && !(await page.$$eval('#presetSelect option', (o) => o.map((x) => x.value))).includes('st-preset'), '刪除預設');
   await page.click('section:not([hidden]) [data-back]'); await page.waitForSelector('#chat:not([hidden])');
 
-  // 5. 角色卡：預設 → 匯入 PNG → 換回
-  await page.click('[data-go="card"]'); await page.waitForSelector('#card:not([hidden])');
-  check(await page.textContent('#cardName') === '小悠', '默認角色卡是小悠');
-  await page.screenshot({ path: `${OUT}/5-card.png`, fullPage: false });
+  // 5. 角色卡、角色目錄、首頁
+  await page.click('#chatCardBtn'); await page.waitForSelector('#card:not([hidden])');
+  check(await page.textContent('#cardName') === '小悠', '聊天畫面 👤 打開目前角色的卡');
+  check(await page.isHidden('#deleteChar'), '默認角色不能刪');
+  await page.screenshot({ path: `${OUT}/5-card.png` });
+  await page.click('section:not([hidden]) [data-back]'); await page.waitForSelector('#chat:not([hidden])');
+  await page.click('#chat [data-go="home"]'); await page.waitForSelector('#home:not([hidden])');
+  check(await page.$$eval('#recentList .rc', (x) => x.length) === 1, '首頁最近聊天有一段');
+  await page.click('#home [data-go="chars"]'); await page.waitForSelector('#chars:not([hidden])');
   const pngPath = `${OUT}/test-card.png`;
   fs.writeFileSync(pngPath, pngWithCard({ spec: 'chara_card_v2', spec_version: '2.0', data: { name: '測試貓', description: '一隻貓', first_mes: '喵～我是{{char}}', tags: ['貓'] } }));
   await page.setInputFiles('#importFile', pngPath);
-  await page.waitForFunction(() => document.getElementById('cardName').textContent === '測試貓');
-  check(true, '匯入 PNG 角色卡');
-  await page.click('section:not([hidden]) [data-back]'); await page.waitForSelector('#chat:not([hidden])');
+  await page.waitForFunction(() => document.querySelectorAll('#charList .rc').length === 2);
+  check(true, '角色目錄匯入 PNG 角色卡');
+  await page.screenshot({ path: `${OUT}/13-chars.png` });
+  await page.click('#charList .rc >> nth=1'); await page.waitForSelector('#chat:not([hidden])');
   const greet = await page.$$eval('.m.ai .bb', (b) => b[0].textContent);
-  check(greet === '喵～我是測試貓', '匯入後開場白換成新角色', greet);
-  await page.click('[data-go="card"]'); await page.waitForSelector('#card:not([hidden])');
-  await page.click('#resetCard');
-  check(await page.textContent('#cardName') === '小悠', '換回默認角色');
+  check(greet === '喵～我是測試貓' && await page.textContent('#chatName') === '測試貓', '點角色開新聊天，開場白是新角色的', greet);
+  await page.click('#chat [data-go="home"]'); await page.waitForSelector('#home:not([hidden])');
+  const recent = await page.$$eval('#recentList .rc b', (x) => x.map((n) => n.textContent));
+  check(recent[0] === '測試貓' && recent[1] === '小悠', '最近聊天照時間排', recent.join(','));
+  const strip = await page.$$eval('#charStrip .sc span', (x) => x.map((n) => n.textContent));
+  check(strip.join(',') === '測試貓,小悠,新角色', '常聊的角色照最近排', strip.join(','));
+  await page.screenshot({ path: `${OUT}/0-home.png` });
+  // 點最近聊天回到原本那段
+  await page.click('#recentList .rc >> nth=1'); await page.waitForSelector('#chat:not([hidden])');
+  check(await page.textContent('#chatName') === '小悠' && await page.$$eval('.m', (x) => x.length) > 3, '點最近聊天回到原本的對話');
+  // 開新聊天
+  await page.click('#chatCardBtn'); await page.waitForSelector('#card:not([hidden])');
+  await page.click('#restartChat'); await page.waitForSelector('#chat:not([hidden])');
+  check(await page.$$eval('.m', (x) => x.length) === 1, '開新聊天只有開場白');
+  await page.click('#chat [data-go="home"]'); await page.waitForSelector('#home:not([hidden])');
+  check(await page.$$eval('#recentList .rc', (x) => x.length) === 3, '舊的聊天還在');
+  // 世界書入口
+  await page.click('#home [data-go="worldbook"]'); await page.waitForSelector('#worldbook:not([hidden])');
+  check(/下一步/.test(await page.textContent('#worldbook')), '世界書入口');
+  await page.click('section:not([hidden]) [data-back]'); await page.waitForSelector('#home:not([hidden])');
+  // 刪除角色
+  await page.click('#home [data-go="chars"]'); await page.waitForSelector('#chars:not([hidden])');
+  await page.click('#charList .rc >> nth=1 >> .info'); await page.waitForSelector('#card:not([hidden])');
+  check(await page.textContent('#cardName') === '測試貓', 'ⓘ 看角色資料');
+  await page.click('#deleteChar');
+  await page.click('#deleteChar');
+  await page.waitForSelector('#chars:not([hidden])');
+  check(await page.$$eval('#charList .rc', (x) => x.length) === 1, '刪除角色（按兩次）');
+  await page.goto(`${M}/app/index.html#home`);
+  check(await page.$$eval('#recentList .rc', (x) => x.length) === 2, '刪除角色後它的聊天也一起刪掉');
 
   // 6. 文字補全頁籤
   await page.goto(`${M}/app/index.html#settings`);
@@ -329,6 +364,18 @@ process.on('unhandledRejection', (e) => { console.error(e.message); process.exit
   await page.screenshot({ path: `${OUT}/7-settings-novelai.png` });
   await page.selectOption('#apiType', 'chat');
   check(await page.inputValue('#source') === 'custom', '切回聊天補全時記得原本的來源');
+
+  // 7. 舊版資料（單一角色、單一聊天）升級
+  await page.evaluate(() => {
+    localStorage.clear();
+    localStorage.setItem('mp.card', JSON.stringify({ name: '舊貓', description: 'd', personality: '', scenario: '', first_mes: '喵', mes_example: '', system_prompt: '', creator_notes: '', tags: [], spec: 'chara_card_v2', imported: true }));
+    localStorage.setItem('mp.chat', JSON.stringify({ messages: [{ role: 'assistant', content: '喵', greeting: true, at: 1 }, { role: 'user', content: '舊訊息', at: 2 }] }));
+  });
+  await page.goto(`${M}/app/index.html`);
+  await page.waitForSelector('#home:not([hidden])');
+  const mig = await page.$$eval('#recentList .rc', (x) => x.map((n) => n.textContent));
+  check(mig.length === 1 && /舊貓/.test(mig[0]) && /舊訊息/.test(mig[0]), '舊版資料搬到新格式', mig.join(' | '));
+  check(await page.$$eval('#charStrip .sc span', (x) => x.map((n) => n.textContent).join(',')) === '舊貓,小悠,新角色', '舊角色和默認角色都在');
 
   check(errors.length === 0, '頁面沒有 JS 錯誤', errors.join(' | '));
   await browser.close();

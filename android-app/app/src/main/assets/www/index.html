@@ -8,18 +8,65 @@
 </head>
 <body>
 
-<!-- ① 聊天窗口 -->
-<section id="chat" class="screen">
+<!-- 首頁 -->
+<section id="home" class="screen">
+  <header class="hd home-hd">
+    <div class="nm big-title">小手機</div>
+    <div class="chip" id="homeStatus"></div>
+  </header>
+  <main class="body">
+    <div class="entries">
+      <button class="entry" data-go="chars"><span>👥</span>角色目錄</button>
+      <button class="entry" data-go="preset"><span>🎛</span>預設</button>
+      <button class="entry" data-go="worldbook"><span>📖</span>世界書</button>
+      <button class="entry" data-go="settings"><span>⚙</span>API</button>
+    </div>
+    <div class="sect-h">常聊的角色</div>
+    <div class="strip" id="charStrip"></div>
+    <div class="sect-h">最近聊天<button class="link" id="toggleAllChats" type="button">全部 ›</button></div>
+    <div id="recentList"></div>
+  </main>
+</section>
+
+<!-- 角色目錄 -->
+<section id="chars" class="screen" hidden>
   <header class="hd">
+    <button class="back" data-back aria-label="返回">‹</button>
+    <div class="nm">角色目錄</div>
+    <div class="ic">
+      <label class="pill" for="importFile">匯入角色卡</label>
+      <input id="importFile" type="file" accept="image/png,application/json,.json,.png" hidden>
+    </div>
+  </header>
+  <main class="body">
+    <div class="hint" style="margin:0 0 10px">點角色開始聊天；點 ⓘ 看角色資料。可以匯入酒館的角色卡（PNG 或 JSON）。</div>
+    <div id="charList"></div>
+  </main>
+</section>
+
+<!-- 世界書 -->
+<section id="worldbook" class="screen" hidden>
+  <header class="hd">
+    <button class="back" data-back aria-label="返回">‹</button>
+    <div class="nm">世界書</div>
+  </header>
+  <main class="body">
+    <div class="empty-state">📖<br>世界書下一步做。<br>之後可以在這裡新增、匯入酒館的世界書。</div>
+  </main>
+</section>
+
+<!-- ① 聊天窗口 -->
+<section id="chat" class="screen" hidden>
+  <header class="hd">
+    <button class="back" data-go="home" aria-label="回首頁">‹</button>
     <div class="av" id="chatAvatar"></div>
     <div class="hd-text">
       <div class="nm" id="chatName"></div>
       <div class="st" id="chatStatus"><i></i><span></span></div>
     </div>
     <div class="ic">
-      <button class="icon" data-go="card" aria-label="角色卡">👤</button>
+      <button class="icon" id="chatCardBtn" aria-label="角色卡">👤</button>
       <button class="icon" data-go="preset" aria-label="預設">🎛</button>
-      <button class="icon" data-go="settings" aria-label="API 連線設定">⚙</button>
     </div>
   </header>
   <main class="chat" id="chatList"></main>
@@ -75,19 +122,17 @@
   <header class="hd">
     <button class="back" data-back aria-label="返回">‹</button>
     <div class="nm">角色卡</div>
-    <div class="ic">
-      <label class="pill" for="importFile">匯入</label>
-      <input id="importFile" type="file" accept="image/png,application/json,.json,.png" hidden>
-    </div>
   </header>
   <main class="body cardview">
     <div class="av big" id="cardAvatar"></div>
     <h3 id="cardName"></h3>
     <div class="tag" id="cardTags"></div>
     <div id="cardSections"></div>
-    <button class="btn s" disabled>編輯（下一步再做）</button>
-    <button class="btn s" id="restartChat">重新開始對話</button>
-    <button class="btn s" id="resetCard" hidden>換回默認角色「小悠」</button>
+    <div class="hint" id="chatCount" style="text-align:center;margin-top:8px"></div>
+    <button class="btn p" id="startChatBtn">開始聊天</button>
+    <button class="btn s" id="restartChat">開新聊天</button>
+    <button class="btn s" disabled>編輯（之後再做）</button>
+    <button class="btn s" id="deleteChar">刪除這個角色</button>
   </main>
 </section>
 
@@ -161,7 +206,8 @@
 <script src="app.js"></script>
 <script src="settings.js"></script>
 <script src="cardpage.js"></script>
+<script src="home.js"></script>
 <script src="presetpage.js"></script>
-<script>show(location.hash.slice(1) || 'chat');</script>
+<script>show(location.hash.slice(1) || 'home');</script>
 </body>
 </html>
